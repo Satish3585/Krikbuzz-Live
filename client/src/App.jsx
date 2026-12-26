@@ -1563,7 +1563,9 @@ export default function App() {
                 >
                   <span className="text-xs font-medium text-slate-400">Viewing:</span>
                   {inningsList.map((inn) => {
-                    const innTeam = inn % 2 === 1 ? "IND" : "AUS";
+                    const innTeam =
+                      scorecard?.innings?.find((i) => i.innings === inn)?.battingTeam?.shortName ||
+                      (inn % 2 === 1 ? "IND" : "AUS");
                     const selected = activeViewInnings === inn;
                     return (
                       <button

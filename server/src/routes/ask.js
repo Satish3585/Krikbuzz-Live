@@ -55,14 +55,26 @@ router.post('/:id/ask', async (req, res) => {
       orderBy: { seq: 'asc' },
     });
 
-    const board = computeScoreboard(balls);
     const scorecard = buildMatchScorecard(match, balls);
+
+    // For continuous `demo` (which keeps historical DB rows intact with monotonic innings),
+    // project the active 2-innings cycle so Ask matches the live scoreboard & scorecard.
+    let effectiveBalls = balls;
+    if (scorecard.match.demoCycle) {
+      const maxInn = balls.reduce((m, b) => (b.innings > m ? b.innings : m), 1);
+      const cycleStartInn = maxInn % 2 === 1 ? maxInn : maxInn - 1;
+      effectiveBalls = balls
+        .filter((b) => b.innings === cycleStartInn || b.innings === cycleStartInn + 1)
+        .map((b) => ({ ...b, innings: b.innings === cycleStartInn ? 1 : 2 }));
+    }
+
+    const board = computeScoreboard(effectiveBalls);
     const activeInningsEntry = board.innings.at(-1) || null;
     const activeInningsBalls = activeInningsEntry
-      ? balls.filter((b) => b.innings === activeInningsEntry.innings)
+      ? effectiveBalls.filter((b) => b.innings === activeInningsEntry.innings)
       : [];
     const activeDetails = computeInningsExtras(activeInningsBalls);
-    const matchDetails = computeInningsExtras(balls);
+    const matchDetails = computeInningsExtras(effectiveBalls);
 
     // Aggregate top scorer & top wicket-taker strictly from persisted player-aware deliveries
     let topScorer = null;
@@ -149,7 +161,7 @@ router.post('/:id/ask', async (req, res) => {
       fours: matchDetails.fours,
       sixes: matchDetails.sixes,
       dots: matchDetails.dots,
-      last6Balls: balls.slice(-6).map((b) => ({
+      last6Balls: effectiveBalls.slice(-6).map((b) => ({
         seq: b.seq,
         innings: b.innings,
         over: `${b.over}.${b.ball}`,

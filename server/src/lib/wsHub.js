@@ -168,12 +168,24 @@ export function attachWebSocketServer(server) {
     });
 
     try {
-      // 1. Replay missed balls from Postgres in strict ascending seq order (with persisted AI commentary)
-      const missedBalls = await prisma.ball.findMany({
-        where: { matchId, seq: { gt: since } },
-        orderBy: { seq: 'asc' },
-        include: { commentary: { select: { text: true } } },
-      });
+      // 1. Replay missed balls from Postgres in strict ascending seq order (with persisted AI commentary).
+      // For initial connects (`since === 0`) on the continuously looping `demo` match, fetch the
+      // latest 300 deliveries (a full T20 cycle) so initial tabs never pull thousands of old cycles.
+      const missedBalls =
+        matchId === 'demo' && since === 0
+          ? (
+              await prisma.ball.findMany({
+                where: { matchId },
+                orderBy: { seq: 'desc' },
+                take: 300,
+                include: { commentary: { select: { text: true } } },
+              })
+            ).reverse()
+          : await prisma.ball.findMany({
+              where: { matchId, seq: { gt: since } },
+              orderBy: { seq: 'asc' },
+              include: { commentary: { select: { text: true } } },
+            });
 
       if (ws.readyState !== WebSocket.OPEN) {
         client.buffer = [];

@@ -21,6 +21,26 @@ class HttpError extends Error {
   }
 }
 
+const DEMO_MATCH_ID = 'demo';
+
+/**
+ * Resolves the active 2-innings T20 cycle window for continuous `demo` match
+ * (whose persisted innings numbers increment monotonically to preserve history).
+ * For all normal matches, returns null.
+ */
+export function resolveDemoCycleWindow(matchId, maxInnings) {
+  if (matchId !== DEMO_MATCH_ID || !maxInnings || maxInnings <= 2) {
+    return null;
+  }
+  const cycleStartInn = maxInnings % 2 === 1 ? maxInnings : maxInnings - 1;
+  const demoCycle = Math.floor((cycleStartInn - 1) / 2) + 1;
+  return {
+    cycleStartInn,
+    cycleEndInn: cycleStartInn + 1,
+    demoCycle,
+  };
+}
+
 export function getBucket(runs) {
   if (runs <= 5) return '0-5';
   if (runs <= 10) return '6-10';
@@ -28,8 +48,25 @@ export function getBucket(runs) {
 }
 
 export async function getMatchLeaderboard(matchId, client = prisma) {
+  let whereClause = { matchId, points: { not: null } };
+
+  if (matchId === DEMO_MATCH_ID) {
+    const maxAgg = await client.ball.aggregate({
+      where: { matchId },
+      _max: { innings: true },
+    });
+    const cycle = resolveDemoCycleWindow(matchId, maxAgg._max.innings ?? 0);
+    if (cycle) {
+      whereClause = {
+        matchId,
+        points: { not: null },
+        innings: { in: [cycle.cycleStartInn, cycle.cycleEndInn] },
+      };
+    }
+  }
+
   const scoredPredictions = await client.prediction.findMany({
-    where: { matchId, points: { not: null } },
+    where: whereClause,
     select: {
       userId: true,
       points: true,
@@ -132,10 +169,13 @@ export async function scoreOverPredictions(matchId, innings, over) {
 
   if (result.scored > 0) {
     const leaderboard = await getMatchLeaderboard(matchId);
+    const projectedInnings =
+      matchId === DEMO_MATCH_ID && innings > 2 ? (innings % 2 === 1 ? 1 : 2) : innings;
     broadcastEvent(matchId, {
       type: 'leaderboard_update',
       matchId,
-      innings,
+      innings: projectedInnings,
+      ...(matchId === DEMO_MATCH_ID && innings > 2 ? { rawInnings: innings } : {}),
       over,
       actualBucket: result.actualBucket,
       overRuns: result.overRuns,
@@ -173,17 +213,62 @@ router.post('/:id/predictions', requireAuth, requireRole('FAN', 'ADMIN'), async 
         throw new HttpError(409, 'Match is already completed; predictions are closed');
       }
 
-      const allBalls = await tx.ball.findMany({
-        where: { matchId },
-        select: {
-          innings: true,
-          over: true,
-          runs: true,
-          extras: true,
-          wickets: true,
-          isLegal: true,
-        },
-      });
+      let cycle = null;
+      let rawInnings = innings;
+      let allBalls;
+
+      if (matchId === DEMO_MATCH_ID) {
+        const maxAgg = await tx.ball.aggregate({
+          where: { matchId },
+          _max: { innings: true },
+        });
+        cycle = resolveDemoCycleWindow(matchId, maxAgg._max.innings ?? 0);
+        if (cycle) {
+          rawInnings = cycle.cycleStartInn + (innings - 1);
+          const cycleRows = await tx.ball.findMany({
+            where: {
+              matchId,
+              innings: { in: [cycle.cycleStartInn, cycle.cycleEndInn] },
+            },
+            select: {
+              innings: true,
+              over: true,
+              runs: true,
+              extras: true,
+              wickets: true,
+              isLegal: true,
+            },
+          });
+          allBalls = cycleRows.map((b) => ({
+            ...b,
+            innings: b.innings === cycle.cycleStartInn ? 1 : 2,
+          }));
+        } else {
+          allBalls = await tx.ball.findMany({
+            where: { matchId },
+            select: {
+              innings: true,
+              over: true,
+              runs: true,
+              extras: true,
+              wickets: true,
+              isLegal: true,
+            },
+          });
+        }
+      } else {
+        allBalls = await tx.ball.findMany({
+          where: { matchId },
+          select: {
+            innings: true,
+            over: true,
+            runs: true,
+            extras: true,
+            wickets: true,
+            isLegal: true,
+          },
+        });
+      }
 
       const completion = getMatchCompletion(allBalls);
       if (completion.matchComplete) {
@@ -203,16 +288,20 @@ router.post('/:id/predictions', requireAuth, requireRole('FAN', 'ADMIN'), async 
         throw new HttpError(409, 'Over has already started; predictions are locked');
       }
 
-      return tx.prediction.create({
+      const created = await tx.prediction.create({
         data: {
           userId: req.user.id,
           matchId,
-          innings,
+          innings: rawInnings,
           over,
           bucket,
           points: null,
         },
       });
+
+      return cycle
+        ? { ...created, innings, rawInnings, demoCycle: cycle.demoCycle }
+        : created;
     }, { maxWait: 10000, timeout: 15000 });
 
     return res.status(201).json({ prediction });

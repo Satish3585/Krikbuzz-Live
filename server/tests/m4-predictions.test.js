@@ -8,7 +8,10 @@ import WebSocket from 'ws';
 
 import prisma from '../src/lib/prisma.js';
 import { signToken } from '../src/middleware/auth.js';
-import predictionRoutes, { scoreOverPredictions } from '../src/routes/predictions.js';
+import predictionRoutes, {
+  resolveDemoCycleWindow,
+  scoreOverPredictions,
+} from '../src/routes/predictions.js';
 import { attachWebSocketServer } from '../src/lib/wsHub.js';
 import { simulateNextBall } from '../src/services/ballSimulator.js';
 
@@ -414,5 +417,27 @@ describe('M4 Predictions & Leaderboard', () => {
     const res = await getJson('/api/matches/demo/leaderboard');
     assert.equal(res.status, 200);
     assert.ok(Array.isArray(res.data.leaderboard));
+  });
+
+  it('resolveDemoCycleWindow projects continuous demo innings into isolated T20 cycles without touching non-demo matches', () => {
+    assert.equal(resolveDemoCycleWindow('demo', 0), null);
+    assert.equal(resolveDemoCycleWindow('demo', 1), null);
+    assert.equal(resolveDemoCycleWindow('demo', 2), null);
+    assert.deepEqual(resolveDemoCycleWindow('demo', 33), {
+      cycleStartInn: 33,
+      cycleEndInn: 34,
+      demoCycle: 17,
+    });
+    assert.deepEqual(resolveDemoCycleWindow('demo', 34), {
+      cycleStartInn: 33,
+      cycleEndInn: 34,
+      demoCycle: 17,
+    });
+    assert.deepEqual(resolveDemoCycleWindow('demo', 35), {
+      cycleStartInn: 35,
+      cycleEndInn: 36,
+      demoCycle: 18,
+    });
+    assert.equal(resolveDemoCycleWindow('demo-live-2', 33), null);
   });
 });
