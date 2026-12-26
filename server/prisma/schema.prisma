@@ -1,0 +1,199 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  FAN
+  ADMIN
+}
+
+enum PlayerRole {
+  BATTER
+  BOWLER
+  ALL_ROUNDER
+  WICKETKEEPER
+}
+
+enum TossDecision {
+  BAT
+  BOWL
+}
+
+enum ExtraType {
+  WIDE
+  NO_BALL
+  BYE
+  LEG_BYE
+}
+
+enum WicketType {
+  BOWLED
+  CAUGHT
+  LBW
+  RUN_OUT
+  STUMPED
+  HIT_WICKET
+  RETIRED_HURT
+  OBSTRUCTING_FIELD
+}
+
+model User {
+  id           String         @id @default(cuid())
+  name         String
+  email        String         @unique
+  passwordHash String
+  role         UserRole       @default(FAN)
+  predictions  Prediction[]
+  messages     ChatMessage[]
+  createdAt    DateTime       @default(now())
+}
+
+model Team {
+  id             String             @id @default(cuid())
+  code           String             @unique
+  name           String
+  shortName      String
+  players        Player[]
+  matchesAsTeamA Match[]            @relation("MatchTeamA")
+  matchesAsTeamB Match[]            @relation("MatchTeamB")
+  tossWins       Match[]            @relation("MatchTossWinner")
+  squadEntries   MatchSquadPlayer[]
+  createdAt      DateTime           @default(now())
+}
+
+model Player {
+  id                String             @id @default(cuid())
+  name              String
+  role              PlayerRole
+  teamId            String
+  team              Team               @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  squadEntries      MatchSquadPlayer[]
+  ballsAsStriker    Ball[]             @relation("BallStriker")
+  ballsAsNonStriker Ball[]             @relation("BallNonStriker")
+  ballsAsBowler     Ball[]             @relation("BallBowler")
+  ballsDismissed    Ball[]             @relation("BallDismissedPlayer")
+  createdAt         DateTime           @default(now())
+
+  @@index([teamId])
+}
+
+model Match {
+  id             String             @id
+  title          String
+  status         String             @default("LIVE")
+  teamAId        String?
+  teamBId        String?
+  venue          String?
+  format         String?
+  oversLimit     Int?
+  tossWinnerId   String?
+  tossDecision   TossDecision?
+  teamA          Team?              @relation("MatchTeamA", fields: [teamAId], references: [id], onDelete: SetNull)
+  teamB          Team?              @relation("MatchTeamB", fields: [teamBId], references: [id], onDelete: SetNull)
+  tossWinner     Team?              @relation("MatchTossWinner", fields: [tossWinnerId], references: [id], onDelete: SetNull)
+  squad          MatchSquadPlayer[]
+  balls          Ball[]
+  predictions    Prediction[]
+  messages       ChatMessage[]
+  commentary     AICommentary[]
+  createdAt      DateTime           @default(now())
+
+  @@index([teamAId])
+  @@index([teamBId])
+  @@index([tossWinnerId])
+}
+
+model MatchSquadPlayer {
+  id           String   @id @default(cuid())
+  matchId      String
+  teamId       String
+  playerId     String
+  battingOrder Int
+  isPlayingXI  Boolean  @default(true)
+  isCaptain    Boolean  @default(false)
+  isKeeper     Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  match        Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  team         Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  player       Player   @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, playerId])
+  @@unique([matchId, teamId, battingOrder])
+  @@index([matchId, teamId])
+}
+
+model Ball {
+  id                String        @id @default(cuid())
+  matchId           String
+  seq               Int
+  innings           Int
+  over              Int
+  ball              Int
+  runs              Int           @default(0)
+  extras            Int           @default(0)
+  wickets           Int           @default(0)
+  isLegal           Boolean       @default(true)
+  strikerId         String?
+  nonStrikerId      String?
+  bowlerId          String?
+  dismissedPlayerId String?
+  extraType         ExtraType?
+  wicketType        WicketType?
+  striker           Player?       @relation("BallStriker", fields: [strikerId], references: [id], onDelete: SetNull)
+  nonStriker        Player?       @relation("BallNonStriker", fields: [nonStrikerId], references: [id], onDelete: SetNull)
+  bowler            Player?       @relation("BallBowler", fields: [bowlerId], references: [id], onDelete: SetNull)
+  dismissedPlayer   Player?       @relation("BallDismissedPlayer", fields: [dismissedPlayerId], references: [id], onDelete: SetNull)
+  commentary        AICommentary?
+  match             Match         @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, seq])
+  @@index([matchId, innings, over])
+  @@index([matchId, innings, strikerId])
+  @@index([matchId, innings, bowlerId])
+  @@index([dismissedPlayerId])
+}
+
+model Prediction {
+  id        String   @id @default(cuid())
+  userId    String
+  matchId   String
+  innings   Int
+  over      Int
+  bucket    String
+  points    Int?
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, matchId, innings, over])
+}
+
+model ChatMessage {
+  id        String   @id @default(cuid())
+  userId    String
+  matchId   String
+  text      String
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@index([matchId, createdAt])
+}
+
+model AICommentary {
+  id        String   @id @default(cuid())
+  matchId   String
+  ballId    String   @unique
+  text      String
+  createdAt DateTime @default(now())
+
+  match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  ball      Ball     @relation(fields: [ballId], references: [id], onDelete: Cascade)
+}

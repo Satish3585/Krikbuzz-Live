@@ -1,0 +1,14 @@
+{
+  "name": "krikbuzz-live",
+  "version": "1.0.0",
+  "description": "Full-stack live cricket match centre with AI",
+  "main": "index.js",
+  "scripts": {
+    "test": "npm --prefix server test"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "private": "true"
+}
