@@ -12,7 +12,7 @@ import {
   getInningsTeams,
 } from '../lib/cricketEngine.js';
 import { ensureMatchWithDemoSquads, PLAYER_DEMO_MATCH_ID } from './demoSeed.js';
-import { generateBallCommentary } from './ai.js';
+import { generateBallCommentary, generateFallbackCommentary } from './ai.js';
 import { scoreOverPredictions } from '../routes/predictions.js';
 
 export const DEMO_MATCH_ID = 'demo';
@@ -61,7 +61,8 @@ export async function persistBallCommentary(ball) {
     });
     if (existing) return existing;
 
-    const text = await generateBallCommentary(ball);
+    const aiText = await generateBallCommentary(ball);
+    const text = aiText || generateFallbackCommentary(ball);
     if (!text) return null;
 
     const saved = await prisma.aICommentary.create({

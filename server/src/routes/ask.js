@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import prisma from '../lib/prisma.js';
 import { computeScoreboard } from '../lib/scoreboard.js';
+import { buildMatchScorecard } from '../lib/cricketEngine.js';
 import { askMatchGrounded } from '../services/ai.js';
 
 const router = Router();
@@ -35,7 +36,15 @@ router.post('/:id/ask', async (req, res) => {
   try {
     const match = await prisma.match.findUnique({
       where: { id: matchId },
-      select: { id: true, title: true, status: true },
+      include: {
+        teamA: true,
+        teamB: true,
+        tossWinner: true,
+        squad: {
+          include: { player: true },
+          orderBy: { battingOrder: 'asc' },
+        },
+      },
     });
     if (!match) {
       return res.status(404).json({ error: 'Match not found' });
@@ -47,6 +56,7 @@ router.post('/:id/ask', async (req, res) => {
     });
 
     const board = computeScoreboard(balls);
+    const scorecard = buildMatchScorecard(match, balls);
     const activeInningsEntry = board.innings.at(-1) || null;
     const activeInningsBalls = activeInningsEntry
       ? balls.filter((b) => b.innings === activeInningsEntry.innings)
@@ -54,11 +64,59 @@ router.post('/:id/ask', async (req, res) => {
     const activeDetails = computeInningsExtras(activeInningsBalls);
     const matchDetails = computeInningsExtras(balls);
 
+    // Aggregate top scorer & top wicket-taker strictly from persisted player-aware deliveries
+    let topScorer = null;
+    let topBowler = null;
+    if (scorecard.match.hasPlayerData) {
+      const batTotals = new Map();
+      const bowlTotals = new Map();
+      for (const inn of scorecard.innings) {
+        for (const r of inn.batting) {
+          const cur = batTotals.get(r.playerId) || { name: r.name, runs: 0, balls: 0 };
+          cur.runs += r.runs;
+          cur.balls += r.balls;
+          batTotals.set(r.playerId, cur);
+        }
+        for (const bw of inn.bowling) {
+          const cur = bowlTotals.get(bw.playerId) || { name: bw.name, wickets: 0, runs: 0, legalBalls: 0 };
+          cur.wickets += bw.wickets;
+          cur.runs += bw.runs;
+          cur.legalBalls += bw.legalBalls;
+          bowlTotals.set(bw.playerId, cur);
+        }
+      }
+      const bestBat = [...batTotals.values()].sort((a, b) => b.runs - a.runs || a.balls - b.balls)[0];
+      if (bestBat) {
+        topScorer = {
+          ...bestBat,
+          strikeRate: bestBat.balls === 0 ? '0.00' : ((bestBat.runs * 100) / bestBat.balls).toFixed(2),
+        };
+      }
+      const bestBowl = [...bowlTotals.values()].sort((a, b) => b.wickets - a.wickets || a.runs - b.runs)[0];
+      if (bestBowl && bestBowl.wickets > 0) {
+        topBowler = {
+          name: bestBowl.name,
+          wickets: bestBowl.wickets,
+          runs: bestBowl.runs,
+          overs: `${Math.floor(bestBowl.legalBalls / 6)}.${bestBowl.legalBalls % 6}`,
+          economy:
+            bestBowl.legalBalls === 0
+              ? '0.00'
+              : ((bestBowl.runs * 6) / bestBowl.legalBalls).toFixed(2),
+        };
+      }
+    }
+
     const stats = {
       matchId,
       title: match.title,
       status: match.status,
       totalBallsRecorded: balls.length,
+      hasPlayerData: scorecard.match.hasPlayerData,
+      topScorer,
+      topBowler,
+      target: scorecard.target,
+      result: scorecard.result,
       currentInnings: activeInningsEntry
         ? {
             innings: activeInningsEntry.innings,

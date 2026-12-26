@@ -12,7 +12,12 @@ import askRoutes from '../src/routes/ask.js';
 import { attachWebSocketServer } from '../src/lib/wsHub.js';
 import { simulateNextBall, persistBallCommentary } from '../src/services/ballSimulator.js';
 import { computeScoreboard } from '../src/lib/scoreboard.js';
-import { UNSUPPORTED_DATA_REPLY } from '../src/services/ai.js';
+import {
+  UNSUPPORTED_DATA_REPLY,
+  getGeminiCircuitState,
+  moderateMessage,
+  resetGeminiCircuit,
+} from '../src/services/ai.js';
 
 const runId = crypto.randomBytes(6).toString('hex');
 const MATCH_A = `m6-ai-a-${runId}`;
@@ -113,6 +118,7 @@ describe('M6 AI Commentary & Ask the Match', () => {
   });
 
   beforeEach(() => {
+    resetGeminiCircuit();
     process.env.GEMINI_API_KEY = 'test-m6-key-stub';
     geminiHandler = async (_url, init) => {
       assert.equal(init.headers['x-goog-api-key'], 'test-m6-key-stub');
@@ -212,7 +218,7 @@ describe('M6 AI Commentary & Ask the Match', () => {
     assert.equal(count, 1);
   });
 
-  it('5. Gemini failure does not crash simulator and does not persist fake commentary', async () => {
+  it('5. Gemini failure does not crash simulator and persists factual grounded fallback commentary', async () => {
     geminiHandler = async () => new Response('Provider down', { status: 503 });
 
     const ball = await simulateNextBall(MATCH_A, {
@@ -224,10 +230,37 @@ describe('M6 AI Commentary & Ask the Match', () => {
     assert.ok(ball.id);
     assert.equal(ball.runs, 6);
 
-    // Give async commentary attempt time to fail safely
-    await new Promise((r) => setTimeout(r, 400));
-    const saved = await prisma.aICommentary.findUnique({ where: { ballId: ball.id } });
-    assert.equal(saved, null, 'Must not save fake commentary when Gemini fails');
+    const saved = await waitForCommentary(ball.id, 4000);
+    assert.ok(saved, 'Expected deterministic factual fallback commentary when Gemini fails');
+    assert.equal(saved.matchId, MATCH_A);
+    assert.equal(saved.ballId, ball.id);
+    assert.match(saved.text, /SIX/i);
+    assert.match(saved.text, /0\.2/);
+    assert.doesNotMatch(saved.text, /Kohli|Rohit|Sharma|Smith|Bumrah/i);
+  });
+
+  it('5b. Gemini HTTP 429 opens circuit breaker and uses safe local fallback for moderation', async () => {
+    let calls = 0;
+    geminiHandler = async () => {
+      calls += 1;
+      return new Response('Quota exceeded', { status: 429 });
+    };
+
+    const firstMod = await moderateMessage('Great shot!');
+    assert.equal(firstMod.allowed, true);
+    assert.equal(firstMod.unavailable, false);
+    assert.equal(firstMod.source, 'local-fallback');
+    assert.equal(calls, 1);
+
+    const circuit = getGeminiCircuitState();
+    assert.equal(circuit.open, true);
+    assert.equal(circuit.lastError, 'quota-exhausted');
+
+    // Second call skips Gemini completely while circuit is open
+    const secondMod = await moderateMessage('You are an idiot');
+    assert.equal(secondMod.allowed, false);
+    assert.equal(secondMod.source, 'local-blocklist');
+    assert.equal(calls, 1, 'Circuit breaker should prevent calling Gemini again during cooldown');
   });
 
   it('6, 9, 11: Ask returns exact persisted score for requested match ID and stays consistent with scoreboard', async () => {
@@ -337,19 +370,40 @@ describe('M6 AI Commentary & Ask the Match', () => {
   });
 
   it('Task 9: hydrates persisted AI commentary in GET /api/matches/:id/balls and WS replay without fabricating missing entries or duplicating', async () => {
-    // Match A has:
-    // - seq 1 (runs: 4) WITH persisted commentary "Four runs added off delivery 0.1."
-    // - seq 2 (runs: 6) WITHOUT commentary (Gemini failed in test 5) -> must be null
-    const res = await originalFetch(`${baseUrl}/api/matches/${MATCH_A}/balls?since=0`);
-    assert.equal(res.status, 200);
-    const data = await res.json();
-    assert.equal(data.balls.length, 2);
-    assert.equal(data.balls[0].seq, 1);
-    assert.equal(data.balls[0].commentary, 'Four runs added off delivery 0.1.');
-    assert.equal(data.balls[1].seq, 2);
-    assert.equal(data.balls[1].commentary, null);
+    // Match A has seq 1 (Gemini commentary) and seq 2 (deterministic fallback commentary).
+    // Verify balls without commentary stay null by creating a raw ball in Match B (seq 2).
+    const rawBallB = await prisma.ball.create({
+      data: {
+        matchId: MATCH_B,
+        innings: 1,
+        over: 0,
+        ball: 1,
+        seq: 2,
+        runs: 2,
+        extras: 0,
+        wickets: 0,
+        isLegal: true,
+      },
+    });
+    assert.ok(rawBallB.id);
 
-    // Verify WebSocket replay returns identical persisted commentary & null, ascending, no duplicates
+    const resA = await originalFetch(`${baseUrl}/api/matches/${MATCH_A}/balls?since=0`);
+    assert.equal(resA.status, 200);
+    const dataA = await resA.json();
+    assert.equal(dataA.balls.length, 2);
+    assert.equal(dataA.balls[0].seq, 1);
+    assert.equal(dataA.balls[0].commentary, 'Four runs added off delivery 0.1.');
+    assert.equal(dataA.balls[1].seq, 2);
+    assert.match(dataA.balls[1].commentary, /SIX/i);
+
+    const resB = await originalFetch(`${baseUrl}/api/matches/${MATCH_B}/balls?since=0`);
+    assert.equal(resB.status, 200);
+    const dataB = await resB.json();
+    const uncomm = dataB.balls.find((b) => b.seq === 2);
+    assert.ok(uncomm);
+    assert.equal(uncomm.commentary, null, 'Balls without persisted commentary must remain null');
+
+    // Verify WebSocket replay returns identical persisted commentary, ascending, no duplicates
     const { ws, messages } = await connectWs(MATCH_A);
     try {
       const deadline = Date.now() + 3000;
@@ -362,7 +416,7 @@ describe('M6 AI Commentary & Ask the Match', () => {
         [1, 2]
       );
       assert.equal(replayed[0].commentary, 'Four runs added off delivery 0.1.');
-      assert.equal(replayed[1].commentary, null);
+      assert.match(replayed[1].commentary, /SIX/i);
     } finally {
       ws.close();
     }

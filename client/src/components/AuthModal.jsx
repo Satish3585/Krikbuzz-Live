@@ -13,10 +13,12 @@ const FOCUSABLE_SELECTOR = [
 
 export default function AuthModal({ open, onClose, apiBase, onSuccess }) {
   const [mode, setMode] = useState("login");
-  const [form, setForm] = useState({ name: "", email: "", password: "" });
+  const [form, setForm] = useState({ name: "", email: "", password: "", confirmPassword: "" });
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [successMsg, setSuccessMsg] = useState("");
   const [fieldErrors, setFieldErrors] = useState({});
 
   const dialogRef = useRef(null);
@@ -112,15 +114,19 @@ export default function AuthModal({ open, onClose, apiBase, onSuccess }) {
     if (nextMode === mode || loading) return;
     setMode(nextMode);
     setError("");
+    setSuccessMsg("");
     setFieldErrors({});
     setShowPassword(false);
+    setShowConfirmPassword(false);
   };
 
   const handleClose = () => {
     if (loading) return;
     setError("");
+    setSuccessMsg("");
     setFieldErrors({});
     setShowPassword(false);
+    setShowConfirmPassword(false);
     onClose();
   };
 
@@ -152,6 +158,13 @@ export default function AuthModal({ open, onClose, apiBase, onSuccess }) {
     } else if (isSignup && form.password.length < 6) {
       next.password = "Use at least 6 characters";
     }
+    if (isSignup) {
+      if (!form.confirmPassword) {
+        next.confirmPassword = "Confirm your password";
+      } else if (form.password !== form.confirmPassword) {
+        next.confirmPassword = "Passwords do not match";
+      }
+    }
     setFieldErrors(next);
     return Object.keys(next).length === 0;
   };
@@ -170,26 +183,41 @@ export default function AuthModal({ open, onClose, apiBase, onSuccess }) {
 
   const submit = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setError("");
+    setSuccessMsg("");
     if (!validate()) return;
 
     setLoading(true);
     try {
       const endpoint = isSignup ? "/api/auth/signup" : "/api/auth/login";
+      const payload = isSignup
+        ? {
+            name: form.name.trim(),
+            email: form.email.trim().toLowerCase(),
+            password: form.password,
+          }
+        : {
+            email: form.email.trim().toLowerCase(),
+            password: form.password,
+          };
       const res = await fetch(`${apiBase}${endpoint}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error || "Authentication failed");
         return;
       }
+      setSuccessMsg(isSignup ? "Account created. Signing you in…" : "Signed in.");
       onSuccess(data.token, data.user);
-      setForm({ name: "", email: "", password: "" });
+      setForm({ name: "", email: "", password: "", confirmPassword: "" });
       setFieldErrors({});
       setShowPassword(false);
+      setShowConfirmPassword(false);
+      setSuccessMsg("");
       onClose();
     } catch {
       setError("Could not reach the server. Check that the backend is running");
@@ -412,6 +440,59 @@ export default function AuthModal({ open, onClose, apiBase, onSuccess }) {
               </p>
             )}
           </div>
+
+          {isSignup && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="auth-confirm-password"
+                  className="block text-xs font-medium text-slate-300"
+                >
+                  Confirm password
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword((prev) => !prev)}
+                  aria-controls="auth-confirm-password"
+                  aria-pressed={showConfirmPassword}
+                  className="text-xs font-medium text-slate-400 hover:text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/70 rounded-sm px-1 transition-colors"
+                >
+                  {showConfirmPassword ? "Hide" : "Show"}
+                </button>
+              </div>
+              <input
+                id="auth-confirm-password"
+                name="confirmPassword"
+                type={showConfirmPassword ? "text" : "password"}
+                autoComplete="new-password"
+                aria-invalid={Boolean(fieldErrors.confirmPassword)}
+                aria-describedby={fieldErrors.confirmPassword ? "auth-confirm-error" : undefined}
+                value={form.confirmPassword}
+                onChange={(e) => updateField("confirmPassword", e.target.value)}
+                placeholder="Re-enter your password"
+                className={`h-10 w-full rounded-md border bg-[#0a0f18] px-3 text-sm text-slate-100 placeholder:text-slate-500 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60 ${
+                  fieldErrors.confirmPassword
+                    ? "border-red-500/70"
+                    : "border-white/10 focus:border-emerald-600"
+                }`}
+              />
+              {fieldErrors.confirmPassword && (
+                <p id="auth-confirm-error" className="text-xs text-red-400">
+                  {fieldErrors.confirmPassword}
+                </p>
+              )}
+            </div>
+          )}
+
+          {successMsg && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300 leading-5"
+            >
+              {successMsg}
+            </div>
+          )}
 
           {error && (
             <div

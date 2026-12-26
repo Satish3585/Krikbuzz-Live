@@ -1,8 +1,37 @@
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const GEMINI_TIMEOUT_MS = 8000;
+const GEMINI_QUOTA_COOLDOWN_MS = 120_000; // 2 min cooldown after HTTP 429
+const GEMINI_ERROR_COOLDOWN_MS = 30_000;  // 30s cooldown after repeated errors
+const GEMINI_MAX_RETRIES = 1;
+
+// Circuit breaker state so quota exhaustion never spams Gemini or stalls ticks
+let geminiCooldownUntil = 0;
+let geminiLastError = null;
+let geminiConsecutiveErrors = 0;
+
+export function resetGeminiCircuit() {
+  geminiCooldownUntil = 0;
+  geminiLastError = null;
+  geminiConsecutiveErrors = 0;
+}
+
+export function getGeminiCircuitState() {
+  const remainingMs = Math.max(0, geminiCooldownUntil - Date.now());
+  return {
+    open: remainingMs > 0,
+    remainingMs,
+    lastError: geminiLastError,
+    consecutiveErrors: geminiConsecutiveErrors,
+  };
+}
+
+function openGeminiCircuit(ms, reason) {
+  geminiCooldownUntil = Date.now() + ms;
+  geminiLastError = reason;
+}
 
 const LOCAL_ABUSE_PATTERN =
-  /\b(fuck|shit|bitch|asshole|slur|idiot|stupid|bastard|dickhead|moron|cunt|kill yourself|i will kill you)\b/i;
+  /\b(fuck|fucking|fucker|shit|bullshit|bitch|asshole|bastard|dickhead|moron|cunt|slut|whore|nigger|faggot|retard|slur|idiot|stupid|loser|die|kill yourself|i will kill you|murder you|beat you up|hurt you|go to hell)\b/i;
 
 function getGeminiConfig() {
   return {
@@ -11,38 +40,87 @@ function getGeminiConfig() {
   };
 }
 
+async function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function callGemini(prompt, temperature = 0.2) {
   const { apiKey, model } = getGeminiConfig();
   if (!apiKey) return null;
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
-
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature },
-      }),
-      signal: controller.signal,
-    });
-
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      throw new Error(`Gemini API ${res.status}${errText ? `: ${errText.slice(0, 200)}` : ''}`);
-    }
-
-    const data = await res.json();
-    return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || null;
-  } finally {
-    clearTimeout(timer);
+  if (Date.now() < geminiCooldownUntil) {
+    const err = new Error(`Gemini circuit open (${geminiLastError || 'cooldown'})`);
+    err.code = 'CIRCUIT_OPEN';
+    err.status = 429;
+    throw err;
   }
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+
+  for (let attempt = 0; attempt <= GEMINI_MAX_RETRIES; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { temperature },
+        }),
+        signal: controller.signal,
+      });
+
+      if (res.status === 429) {
+        const errText = await res.text().catch(() => '');
+        openGeminiCircuit(GEMINI_QUOTA_COOLDOWN_MS, 'quota-exhausted');
+        const err = new Error(`Gemini API 429${errText ? `: ${errText.slice(0, 160)}` : ''}`);
+        err.status = 429;
+        throw err;
+      }
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        if (res.status >= 500 && attempt < GEMINI_MAX_RETRIES) {
+          await sleep(400 * (attempt + 1));
+          continue;
+        }
+        geminiConsecutiveErrors += 1;
+        if (geminiConsecutiveErrors >= 3) {
+          openGeminiCircuit(GEMINI_ERROR_COOLDOWN_MS, `http-${res.status}`);
+        }
+        const err = new Error(`Gemini API ${res.status}${errText ? `: ${errText.slice(0, 160)}` : ''}`);
+        err.status = res.status;
+        throw err;
+      }
+
+      const data = await res.json();
+      geminiConsecutiveErrors = 0;
+      geminiLastError = null;
+      return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || null;
+    } catch (err) {
+      if (err.status === 429 || err.code === 'CIRCUIT_OPEN') {
+        throw err;
+      }
+      if (attempt < GEMINI_MAX_RETRIES && err.name !== 'AbortError') {
+        await sleep(400 * (attempt + 1));
+        continue;
+      }
+      geminiConsecutiveErrors += 1;
+      if (geminiConsecutiveErrors >= 3) {
+        openGeminiCircuit(GEMINI_ERROR_COOLDOWN_MS, err.name === 'AbortError' ? 'timeout' : 'network');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return null;
 }
 
 export async function moderateMessage(text) {
@@ -106,6 +184,25 @@ Message: ${JSON.stringify(text)}`,
     };
   } catch (err) {
     console.error('AI moderation error:', err.name === 'AbortError' ? 'Request timed out' : err.message);
+
+    // Safe deterministic fallback ONLY on Gemini quota exhaustion (HTTP 429 / circuit open)
+    if (err.status === 429 || err.code === 'CIRCUIT_OPEN') {
+      if (LOCAL_ABUSE_PATTERN.test(text)) {
+        return {
+          allowed: false,
+          unavailable: false,
+          reason: 'Abusive or threatening language detected',
+          source: 'local-blocklist',
+        };
+      }
+      return {
+        allowed: true,
+        unavailable: false,
+        reason: 'Passed fallback safety check (AI quota cooling down)',
+        source: 'local-fallback',
+      };
+    }
+
     return {
       allowed: false,
       unavailable: true,
@@ -178,6 +275,49 @@ export function isUnsupportedMatchQuestion(question) {
   return UNSUPPORTED_QUESTION_PATTERN.test(question || '');
 }
 
+export function generateFallbackCommentary(ball) {
+  if (!ball || typeof ball !== 'object') return null;
+
+  const overLabel = `${ball.over ?? 0}.${ball.ball ?? 1}`;
+  const runs = ball.runs ?? 0;
+  const extras = ball.extras ?? 0;
+  const wickets = ball.wickets ?? 0;
+  const overEnd = ball.isLegal && ball.ball === 6 ? ` End of over ${(ball.over ?? 0) + 1}.` : '';
+
+  if (wickets > 0) {
+    const how = ball.wicketType
+      ? ball.wicketType.toLowerCase().replace(/_/g, ' ')
+      : 'dismissed';
+    return `Wicket on ${overLabel} (${how}).${overEnd}`;
+  }
+  if (ball.extraType === 'WIDE') {
+    return `Wide ball on ${overLabel}, +${extras} extra run${extras === 1 ? '' : 's'}.`;
+  }
+  if (ball.extraType === 'NO_BALL') {
+    const total = runs + extras;
+    return `No-ball on ${overLabel}, +${total} run${total === 1 ? '' : 's'} added.`;
+  }
+  if (ball.extraType === 'BYE') {
+    return `Bye taken on ${overLabel}, +${extras} run${extras === 1 ? '' : 's'}.${overEnd}`;
+  }
+  if (ball.extraType === 'LEG_BYE') {
+    return `Leg-bye on ${overLabel}, +${extras} run${extras === 1 ? '' : 's'}.${overEnd}`;
+  }
+  if (extras > 0 && !ball.isLegal) {
+    return `Extra delivery on ${overLabel}, +${extras} run${extras === 1 ? '' : 's'}.`;
+  }
+  if (runs === 6) {
+    return `Six runs hit off ${overLabel}.${overEnd}`;
+  }
+  if (runs === 4) {
+    return `Four runs scored off ${overLabel}.${overEnd}`;
+  }
+  if (runs === 0) {
+    return `Dot ball on ${overLabel}.${overEnd}`;
+  }
+  return `${runs} run${runs === 1 ? '' : 's'} taken off ${overLabel}.${overEnd}`;
+}
+
 export async function generateBallCommentary(ball) {
   if (!ball || typeof ball !== 'object') return null;
   if (!getGeminiConfig().apiKey) return null;
@@ -211,10 +351,12 @@ Data: ${JSON.stringify(ballData)}`,
 
     return singleLine || null;
   } catch (err) {
-    console.error(
-      'AI commentary error:',
-      err.name === 'AbortError' ? 'Request timed out' : err.message
-    );
+    if (err.code !== 'CIRCUIT_OPEN') {
+      console.error(
+        'AI commentary error:',
+        err.name === 'AbortError' ? 'Request timed out' : err.message
+      );
+    }
     return null;
   }
 }
@@ -233,6 +375,37 @@ function buildDeterministicStatsAnswer(question, stats) {
     dots: stats.dots ?? 0,
     legalBalls: stats.legalBalls,
   };
+
+  if (stats.hasPlayerData) {
+    if ((q.includes('top scorer') || q.includes('highest scorer') || q.includes('most runs')) && stats.topScorer) {
+      return `Top scorer so far is ${stats.topScorer.name} with ${stats.topScorer.runs} runs off ${stats.topScorer.balls} balls (SR ${stats.topScorer.strikeRate}).`;
+    }
+    if ((q.includes('most wickets') || q.includes('top wicket') || q.includes('best bowler')) && stats.topBowler) {
+      return `Leading wicket-taker is ${stats.topBowler.name} with ${stats.topBowler.wickets} wicket${stats.topBowler.wickets === 1 ? '' : 's'} for ${stats.topBowler.runs} runs in ${stats.topBowler.overs} overs (ECON ${stats.topBowler.economy}).`;
+    }
+  }
+
+  if ((q.includes('required') || q.includes('need') || q.includes('target')) && stats.target) {
+    if (stats.target.chaseReached) {
+      return `Target of ${stats.target.target} has already been reached.`;
+    }
+    return `Target is ${stats.target.target}. ${stats.target.runsNeeded} runs required off ${stats.target.ballsRemaining} legal balls (RRR ${stats.target.requiredRunRate}).`;
+  }
+
+  if (q.includes('remaining') || q.includes('left')) {
+    const ballsLeft = Math.max(0, 120 - (current.legalBalls ?? 0));
+    const oversLeft = `${Math.floor(ballsLeft / 6)}.${ballsLeft % 6}`;
+    return `Innings ${current.innings} has ${oversLeft} overs (${ballsLeft} legal balls) remaining.`;
+  }
+
+  if (q.includes('previous over') || q.includes('last over') || q.includes('last 6')) {
+    const recent = (stats.last6Balls || [])
+      .map((b) => (b.wickets > 0 ? 'W' : b.extras > 0 ? `${b.extras}E` : String(b.runs)))
+      .join(', ');
+    return recent
+      ? `Last ${stats.last6Balls.length} deliveries: ${recent}. Current score: ${current.runs}/${current.wickets} (${current.overs} ov).`
+      : `No recent deliveries recorded yet.`;
+  }
 
   if (q.includes('run rate') || q.includes('rr')) {
     return `Innings ${current.innings} run rate is ${current.runRate} (${current.runs}/${current.wickets} in ${current.overs} overs).`;
@@ -259,6 +432,13 @@ function buildDeterministicStatsAnswer(question, stats) {
 export async function askMatchGrounded(question, stats) {
   if (!stats || stats.totalBallsRecorded === 0) {
     return `No deliveries have been recorded yet for match "${stats?.matchId || 'unknown'}".`;
+  }
+
+  const playerQuestion = /\b(top scorer|highest scorer|most runs|most wickets|top wicket|best bowler)\b/i.test(
+    question || ''
+  );
+  if (playerQuestion && stats.hasPlayerData && (stats.topScorer || stats.topBowler)) {
+    return buildDeterministicStatsAnswer(question, stats);
   }
 
   if (isUnsupportedMatchQuestion(question)) {
@@ -298,10 +478,12 @@ Question: ${question}`;
 
     return cleaned;
   } catch (err) {
-    console.error(
-      'Ask AI error:',
-      err.name === 'AbortError' ? 'Request timed out' : err.message
-    );
+    if (err.code !== 'CIRCUIT_OPEN') {
+      console.error(
+        'Ask AI error:',
+        err.name === 'AbortError' ? 'Request timed out' : err.message
+      );
+    }
     return buildDeterministicStatsAnswer(question, stats);
   }
 }

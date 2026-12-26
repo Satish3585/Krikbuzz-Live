@@ -10,6 +10,7 @@ import {
   computeOverByOverSeries,
   computePartnership,
   computeTargetStats,
+  getActiveT20ViewBalls,
   getAvailableInnings,
   getBallBadge,
   groupByOver,
@@ -245,8 +246,13 @@ export default function App() {
     }
   };
 
-  const currentStats = useMemo(() => computeInningsStats(balls), [balls]);
-  const inningsList = useMemo(() => getAvailableInnings(balls), [balls]);
+  const { viewBalls, demoCycle, isContinuousDemo } = useMemo(
+    () => getActiveT20ViewBalls(balls, selectedMatchId),
+    [balls, selectedMatchId]
+  );
+
+  const currentStats = useMemo(() => computeInningsStats(viewBalls), [viewBalls]);
+  const inningsList = useMemo(() => getAvailableInnings(viewBalls), [viewBalls]);
   const activeViewInnings = useMemo(() => {
     if (selectedInnings !== null && inningsList.includes(selectedInnings)) {
       return selectedInnings;
@@ -254,30 +260,33 @@ export default function App() {
     return currentStats.innings;
   }, [selectedInnings, inningsList, currentStats.innings]);
   const viewStats = useMemo(
-    () => computeInningsStats(balls, activeViewInnings),
-    [balls, activeViewInnings]
+    () => computeInningsStats(viewBalls, activeViewInnings),
+    [viewBalls, activeViewInnings]
   );
   const overGroups = useMemo(
-    () => groupByOver(balls, activeViewInnings),
-    [balls, activeViewInnings]
+    () => groupByOver(viewBalls, activeViewInnings),
+    [viewBalls, activeViewInnings]
   );
   const fow = useMemo(
-    () => computeFallOfWickets(balls, activeViewInnings),
-    [balls, activeViewInnings]
+    () => computeFallOfWickets(viewBalls, activeViewInnings),
+    [viewBalls, activeViewInnings]
   );
   const overSeries = useMemo(
-    () => computeOverByOverSeries(balls, activeViewInnings),
-    [balls, activeViewInnings]
+    () => computeOverByOverSeries(viewBalls, activeViewInnings),
+    [viewBalls, activeViewInnings]
   );
   const partnership = useMemo(
-    () => computePartnership(balls, activeViewInnings),
-    [balls, activeViewInnings]
+    () => computePartnership(viewBalls, activeViewInnings),
+    [viewBalls, activeViewInnings]
   );
-  const isLegacyMatch = useMemo(() => isLegacyCorruptedMatch(balls), [balls]);
-  const targetStats = useMemo(() => computeTargetStats(balls), [balls]);
+  const isLegacyMatch = useMemo(
+    () => !isContinuousDemo && isLegacyCorruptedMatch(viewBalls),
+    [isContinuousDemo, viewBalls]
+  );
+  const targetStats = useMemo(() => computeTargetStats(viewBalls), [viewBalls]);
   const matchResult = useMemo(
-    () => computeMatchResult(balls, matchStatus),
-    [balls, matchStatus]
+    () => computeMatchResult(viewBalls, matchStatus),
+    [viewBalls, matchStatus]
   );
 
   const activeScorecardInnings = useMemo(() => {
@@ -299,13 +308,16 @@ export default function App() {
   const displayResult = scorecard?.result || matchResult;
 
   const matchCompletion = useMemo(
-    () => getClientMatchCompletion(balls, matchStatus),
-    [balls, matchStatus]
+    () => getClientMatchCompletion(viewBalls, matchStatus),
+    [viewBalls, matchStatus]
   );
 
-  const effectiveMatchStatus = matchCompletion.matchComplete
-    ? "COMPLETED"
-    : matchStatus || "LIVE";
+  const effectiveMatchStatus =
+    isContinuousDemo && matchStatus === "LIVE"
+      ? "LIVE"
+      : matchCompletion.matchComplete
+        ? "COMPLETED"
+        : matchStatus || "LIVE";
 
   const predictionState = useMemo(() => {
     const targetInnings = currentStats.innings;
@@ -1080,7 +1092,7 @@ export default function App() {
               />
               {wsStatus === "live" ? "LIVE" : wsStatus.toUpperCase()}
             </span>
-            <span className="font-bold text-white">IND vs AUS</span>
+            <span className="font-bold text-white">{battingTeam} vs {bowlingTeam}</span>
             <label htmlFor="match-selector" className="sr-only">
               Select match
             </label>
@@ -1402,6 +1414,11 @@ export default function App() {
                         Innings {currentStats.innings} vs{" "}
                         <strong className="text-slate-200">{bowlingTeamFull}</strong>
                       </span>
+                      {isContinuousDemo && demoCycle && demoCycle > 1 ? (
+                        <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+                          Cycle #{demoCycle}
+                        </span>
+                      ) : null}
                       {scorecard?.match?.format ? (
                         <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-slate-800/80 text-slate-300 border border-slate-700/80">
                           {scorecard.match.format}
@@ -1496,10 +1513,10 @@ export default function App() {
                   <span className="text-xs font-semibold uppercase tracking-wider text-slate-400 shrink-0 mr-2">
                     Recent
                   </span>
-                  {balls.length === 0 ? (
+                  {viewBalls.length === 0 ? (
                     <span className="text-xs text-slate-500">Connecting to live ball stream...</span>
                   ) : (
-                    balls.slice(-12).map((b) => {
+                    viewBalls.slice(-12).map((b) => {
                       const badge = getBallBadge(b);
                       return (
                         <span
@@ -1681,7 +1698,7 @@ export default function App() {
                   activeViewInnings={activeViewInnings}
                   onSelectInnings={setSelectedInnings}
                   fallbackInningsList={inningsList}
-                  fallbackStatsFn={(inn) => computeInningsStats(balls, inn)}
+                  fallbackStatsFn={(inn) => computeInningsStats(viewBalls, inn)}
                   fallbackFow={fow}
                 />
               )}
@@ -1801,7 +1818,7 @@ export default function App() {
                   <MatchCharts series={overSeries} />
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                     {[
-                      { label: "Total Deliveries", value: balls.length },
+                      { label: "Total Deliveries", value: viewBalls.length },
                       { label: "Legal Balls (Inn)", value: currentStats.legalBalls },
                       { label: "Boundary %", value: currentStats.legalBalls ? `${Math.round(((currentStats.fours + currentStats.sixes) / currentStats.legalBalls) * 100)}%` : "0%" },
                       { label: "Extras Conceded", value: currentStats.extras },
@@ -2068,7 +2085,7 @@ export default function App() {
               displayResult ? ["Result", displayResult] : null,
               ["Match Status", effectiveMatchStatus],
               ["Sync Status", wsStatus.toUpperCase()],
-              ["Current Innings", `#${currentStats.innings}`],
+              ["Current Innings", `#${currentStats.innings}${isContinuousDemo && demoCycle && demoCycle > 1 ? ` (Cycle #${demoCycle})` : ""}`],
               ["Match ID", selectedMatchId],
             ]
               .filter(Boolean)

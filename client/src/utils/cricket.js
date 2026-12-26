@@ -74,6 +74,37 @@ export function isLegacyCorruptedMatch(balls) {
   return false;
 }
 
+/**
+ * For the continuous official `demo` match (which keeps historical DB rows intact
+ * while monotonically incrementing innings internally), project the active 2-innings
+ * T20 cycle so the UI ONLY ever displays valid Innings 1 and Innings 2.
+ */
+export function getActiveT20ViewBalls(balls, matchId) {
+  if (!balls.length) return { viewBalls: [], demoCycle: null, isContinuousDemo: false };
+  if (matchId !== "demo") {
+    return { viewBalls: balls, demoCycle: null, isContinuousDemo: false };
+  }
+
+  const maxInn = balls.reduce((m, b) => (b.innings > m ? b.innings : m), 1);
+  if (maxInn <= 2) {
+    return { viewBalls: balls, demoCycle: 1, isContinuousDemo: true };
+  }
+
+  // Pair innings into valid T20 cycles: (1,2) -> cycle 1, (3,4) -> cycle 2, ...
+  const cycleStartInn = maxInn % 2 === 1 ? maxInn : maxInn - 1;
+  const demoCycle = Math.floor((cycleStartInn - 1) / 2) + 1;
+
+  const viewBalls = balls
+    .filter((b) => b.innings === cycleStartInn || b.innings === cycleStartInn + 1)
+    .map((b) => ({
+      ...b,
+      rawInnings: b.innings,
+      innings: b.innings === cycleStartInn ? 1 : 2,
+    }));
+
+  return { viewBalls, demoCycle, isContinuousDemo: true };
+}
+
 export function groupByOver(balls, targetInnings = null) {
   const filtered =
     targetInnings === null ? balls : balls.filter((b) => b.innings === targetInnings);

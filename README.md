@@ -1,64 +1,194 @@
-# Krikbuzz Live
+# Krikbuzz Live — AI-Powered Live Cricket Match Centre
 
-A full-stack live cricket match centre featuring real-time WebSocket ball-by-ball updates, PostgreSQL persistence, over-by-over predictions with a live leaderboard, rate-limited fan chat with AI moderation, asynchronous AI commentary, and grounded **Ask the Match** Q&A.
+Krikbuzz Live is a full-stack cricket match centre that brings live ball-by-ball updates, match statistics, predictions, fan interaction and AI-powered cricket assistance together in one application.
+
+## Features
+
+- **Live Match Centre:** Real-time scoreboard, innings information and ball-by-ball commentary.
+- **Live Updates:** WebSocket-based delivery updates with sequence tracking, replay and reconnect support.
+- **Detailed Scorecard:** Innings-wise batting and bowling statistics, extras, fall of wickets, partnerships and current crease information for player-enabled matches.
+- **Match Statistics:** Over summaries, target calculations, required run rate and match result information.
+- **Predictions:** Users can predict runs scored in an upcoming over using the supported prediction buckets.
+- **Leaderboard:** Persistent prediction scoring and ranked leaderboard.
+- **Fan Chat:** Match-specific chat with AI-assisted moderation and rate limiting.
+- **AI Commentary:** Asynchronous AI-generated delivery commentary when the Gemini service is available.
+- **Ask the Match:** Questions answered using persisted match information and grounded statistics.
+- **Authentication and Roles:** JWT authentication with FAN and ADMIN roles.
+- **Continuous Demo Match:** Official `demo` match with automatically generated deliveries.
 
 ## Architecture
 
-- **Frontend (`client/`)**: React 19, Vite, Tailwind CSS — responsive match centre with live scoreboard, innings scorecard, commentary timeline, charts, predictions, leaderboard, fan chat, and grounded AI assistant.
-- **Backend (`server/`)**: Node.js (ESM), Express 5, `ws` WebSocket server — REST API, JWT authentication/RBAC, PostgreSQL row-locked ball simulator, prediction scoring engine, rate-limited chat moderation, and grounded AI helpers.
-- **Database**: PostgreSQL accessed via Prisma 7 (`@prisma/adapter-pg`).
+Krikbuzz Live follows a full-stack client-server architecture.
 
 ```text
-React Client (Vite)
-  ├── REST API (/api/*) ──► Express 5 Server ──► Prisma / PostgreSQL
-  └── WebSocket (/ws)   ◄── wsHub (replay + live fan-out)
-                                 ▲
-                        Ball Simulator (3s) + Async Gemini AI
+                 Users / Web Browsers
+                         |
+                         v
+              React + Vite Frontend
+                         |
+              REST API + WebSocket
+                         |
+                         v
+              Node.js + Express API
+                         |
+          +--------------+--------------+
+          |              |              |
+          v              v              v
+      Authentication  Match Engine   WebSocket Hub
+          |              |              |
+          v              v              |
+       JWT/RBAC       Ball Simulator    |
+                         |              |
+                         v              |
+                    Prisma ORM          |
+                         |              |
+                         v              |
+                  Neon PostgreSQL      |
+                         |              |
+                         +--------------+
+                         |
+                         v
+                  Gemini API
+             Commentary / Ask / Moderation
 ```
+
+### Frontend
+
+- React 19
+- Vite
+- Tailwind CSS
+- Responsive match-centre interface
+
+### Backend
+
+- Node.js
+- Express 5
+- Native WebSocket implementation using `ws`
+- JWT authentication
+- bcryptjs password hashing
+- Zod validation
+- Helmet and CORS security middleware
+
+### Database
+
+- PostgreSQL
+- Neon PostgreSQL
+- Prisma 7
+- PostgreSQL adapter
+
+### AI Integration
+
+- Google Gemini API
+- AI-generated ball commentary
+- Grounded Ask the Match responses
+- Chat moderation
 
 ## Technology Stack
 
-- **Frontend**: React 19, Vite 8, Tailwind CSS 4, `oxlint`
-- **Backend**: Node.js 24, Express 5, `ws`, `zod`, `bcryptjs`, `jsonwebtoken`, `helmet`, `cors`, `morgan`
-- **Database & ORM**: PostgreSQL (Neon or local Postgres), Prisma 7
-- **AI**: Google Gemini API (`gemini-2.5-flash` configurable via `GEMINI_MODEL`)
+| Layer | Technologies |
+|---|---|
+| Frontend | React 19, Vite, Tailwind CSS |
+| Backend | Node.js, Express 5 |
+| Database | PostgreSQL, Neon |
+| ORM | Prisma 7 |
+| Authentication | JWT, bcryptjs |
+| Realtime | WebSocket (`ws`) |
+| AI | Google Gemini API |
+| Validation | Zod |
+| Security | Helmet, CORS, rate limiting |
+
+## Project Structure
+
+```text
+Krikbuzz-Live/
+|
+|-- client/
+|   |-- src/
+|   |-- public/
+|   |-- package.json
+|   `-- vite.config.js
+|
+|-- server/
+|   |-- prisma/
+|   |-- src/
+|   |-- tests/
+|   |-- .env.example
+|   |-- prisma7.config.ts
+|   `-- package.json
+|
+|-- .gitignore
+|-- package.json
+|-- README.md
+`-- ARCHITECTURE.md
+```
+
+*The exact source folders may include additional files and modules.*
 
 ## Environment Variables
 
-Copy `server/.env.example` to `server/.env` and fill in your own values (never commit `.env`):
+The backend requires environment variables configured locally or through the deployment provider's private environment settings.
+
+Create `server/.env` using `server/.env.example` as a reference.
 
 ```env
 PORT=5000
 CLIENT_URL=http://localhost:5173
+
 DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require
-JWT_SECRET=replace-with-a-strong-random-secret
-GEMINI_API_KEY=replace-with-your-gemini-api-key
-GEMINI_MODEL=gemini-2.5-flash
+
+JWT_SECRET=replace_with_a_long_random_secret
+
+GEMINI_API_KEY=your_gemini_api_key_here
+GEMINI_MODEL=gemini-3.5-flash-lite
 ```
 
-Optional frontend variable in `client/.env`:
+Optional frontend configuration:
 
 ```env
 VITE_API_URL=http://localhost:5000
 ```
 
-> **Note on `GEMINI_API_KEY`**: If omitted, chat moderation intentionally fails closed (`503`), ball commentary is skipped without saving fake AI text, and supported Ask the Match questions fall back to deterministic statistics computed strictly from PostgreSQL.
+### Environment Security
 
-## Setup & Running Locally
+- Never commit `.env` files.
+- Never expose database credentials, JWT secrets or Gemini API keys in frontend code.
+- Never place private credentials in `VITE_` environment variables.
+- Configure production secrets only in the backend hosting provider's private environment settings.
+- Use a strong, randomly generated JWT secret.
+- Use HTTPS and WSS in production.
 
-### 1. Install dependencies
+## Local Setup
+
+### Prerequisites
+
+- Node.js
+- npm
+- PostgreSQL database or Neon PostgreSQL account
+- Google Gemini API key for AI features
+
+### 1. Clone the repository
+
+```bash
+git clone YOUR_PUBLIC_GITHUB_REPOSITORY_URL
+cd Krikbuzz-Live
+```
+
+### 2. Install backend dependencies
 
 ```bash
 cd server
 npm install
-
-cd ../client
-npm install
 ```
 
-### 2. Database setup (Prisma)
+### 3. Configure backend environment
 
-Run from `server/`:
+Copy `.env.example` to `.env` and configure your local database connection and other required values.
+
+Never commit the resulting `.env` file.
+
+### 4. Configure the database
+
+From the `server/` directory:
 
 ```bash
 npx prisma --config=prisma7.config.ts validate
@@ -66,88 +196,242 @@ npx prisma --config=prisma7.config.ts migrate deploy
 npx prisma --config=prisma7.config.ts generate
 ```
 
-### 3. Start the application
+Use an appropriately configured database. Review pending migrations before applying them to any existing production database.
 
-In terminal 1 (`server/`):
+### 5. Start the backend
 
-```bash
-npm run dev
-```
-
-In terminal 2 (`client/`):
+From `server/`:
 
 ```bash
 npm run dev
 ```
 
-The backend runs on `http://localhost:5000` (with WebSocket endpoint `ws://localhost:5000/ws`) and the frontend runs on `http://localhost:5173`.
+The default backend address is:
+
+```text
+http://localhost:5000
+```
+
+### 6. Install frontend dependencies
+
+Open another terminal:
+
+```bash
+cd client
+npm install
+```
+
+### 7. Start the frontend
+
+```bash
+npm run dev
+```
+
+The default frontend address is:
+
+```text
+http://localhost:5173
+```
 
 ## API Endpoints
 
-| Method & Path | Auth | Description |
-| --- | --- | --- |
-| `GET /api/health` | Public | Health check (`{ status: "ok" }`) |
-| `POST /api/auth/signup` | Public | Register a new `FAN` account (`201`, `409` on duplicate email) |
-| `POST /api/auth/login` | Public | Authenticate user and receive JWT (`200`, `401` on invalid credentials) |
-| `GET /api/auth/me` | `FAN` / `ADMIN` | Return authenticated user profile |
-| `GET /api/matches` | Public | List matches with `lastSeq` and computed `scoreboard` |
-| `GET /api/matches/:id/balls?since=<seq>` | Public | Replay balls with `seq > since` in ascending order |
-| `POST /api/matches/:id/simulate` | `ADMIN` | Persist and broadcast the next delivery (`201`, `409` if match completed) |
-| `POST /api/matches/:id/predictions` | `FAN` / `ADMIN` | Submit over-run bucket prediction (`0-5`, `6-10`, `11+`) before over starts (`201`, `409` on duplicate/locked) |
-| `GET /api/matches/:id/leaderboard` | Public | Persisted prediction leaderboard sorted descending with standard competition ties |
-| `POST /api/matches/:id/chat` | `FAN` / `ADMIN` | Post moderated chat message (5 msgs / 10s per user; `429` rate limit, `422` abusive, `503` moderation unavailable) |
-| `GET /api/matches/:id/chat` | Public | Fetch recent match-specific chat messages |
-| `POST /api/matches/:id/ask` | Public | Ask grounded questions about the match's stored statistics |
+The following endpoints implement the application's REST API contract.
 
-## WebSocket Protocol & Reconnect Behavior
+| Method | Endpoint | Authentication | Description |
+|---|---|---|---|
+| GET | `/api/health` | Public | Backend health check |
+| POST | `/api/auth/signup` | Public | Register a new FAN account |
+| POST | `/api/auth/login` | Public | Authenticate and receive JWT |
+| GET | `/api/auth/me` | FAN / ADMIN | Get authenticated user profile |
+| GET | `/api/matches` | Public | List available matches |
+| GET | `/api/matches/:id` | Public | Get match details and scoreboard |
+| GET | `/api/matches/:id/balls?since=<seq>` | Public | Retrieve persisted deliveries after a sequence number |
+| GET | `/api/matches/:id/scorecard` | Public | Get innings scorecard and match details |
+| POST | `/api/matches/:id/simulate` | ADMIN | Simulate and persist the next delivery |
+| POST | `/api/matches/:id/predictions` | FAN / ADMIN | Submit an over-run prediction |
+| GET | `/api/matches/:id/leaderboard` | Public | Retrieve prediction leaderboard |
+| POST | `/api/matches/:id/chat` | FAN / ADMIN | Submit a moderated chat message |
+| GET | `/api/matches/:id/chat` | Public | Retrieve recent match chat |
+| POST | `/api/matches/:id/ask` | Public | Ask a grounded question about the match |
 
-Connect to:
+### Authentication
+
+Protected API requests use a Bearer JWT:
+
+```http
+Authorization: Bearer YOUR_JWT_TOKEN
+```
+
+The application uses server-side role checks for FAN and ADMIN permissions.
+
+### Prediction Buckets
+
+Supported prediction buckets:
+
+- `0-5`
+- `6-10`
+- `11+`
+
+Predictions are subject to match and over validation.
+
+## WebSocket Protocol
+
+Connect to the WebSocket endpoint:
 
 ```text
 ws://localhost:5000/ws?matchId=<id>&since=<seq>
 ```
 
-- Subscribes the client to the match room before querying PostgreSQL so live balls arriving during replay are buffered.
-- Replays all persisted balls with `seq > since` in strict ascending order.
-- Flushes buffered live balls sorted ascending and deduplicated by `seq` before switching to live delivery.
-- Event types: `ball`, `commentary`, `chat`, `leaderboard_update`.
-- Clients track `lastSeq` and automatically reconnect with `since=<lastSeq>` without duplicates or missing deliveries.
-- Stalled clients exceeding the 1 MB write buffer guard are isolated and disconnected so they cannot block healthy clients.
+Production uses the secure `wss://` protocol.
 
-## Simulator Behavior
+### Reconnection and Replay
 
-- Automatically ensures the `demo` match exists and persists one delivery every `3000ms` (guarded by `isStarting` and `isTicking` against duplicate timers or overlapping ticks).
-- Serializes sequence allocation and ball writes per match via `SELECT "id", "status" FROM "Match" WHERE "id" = $1 FOR UPDATE` inside a PostgreSQL transaction.
-- Transitions cleanly from innings `1` to innings `2` after 120 legal balls and marks the match `COMPLETED` (stopping the simulator) after innings `2` reaches 120 legal balls — never wrapping back into innings `1`.
-- Broadcasts each persisted ball immediately over WebSockets, then runs AI commentary asynchronously (`AICommentary` deduplicated by unique `ballId`).
+The realtime system supports:
+
+- Match-specific WebSocket rooms.
+- Persisted delivery replay using sequence numbers.
+- Strictly increasing delivery sequence numbers.
+- Replay-to-live buffering.
+- Deduplication during replay and live transitions.
+- Client reconnection using the last received sequence number.
+- Isolation of slow WebSocket clients.
+
+The client reconnects using its latest known sequence number to recover missed deliveries.
+
+### Event Types
+
+The WebSocket system supports:
+
+- `ball`
+- `commentary`
+- `chat`
+- `leaderboard_update`
+
+## Match Simulator
+
+The official demonstration match uses the match ID:
+
+```text
+demo
+```
+
+Simulator behavior:
+
+- Automatically generates and persists new deliveries.
+- Targets an interval of approximately 3 seconds between deliveries.
+- Uses database-backed sequence allocation and transaction locking.
+- Preserves historical deliveries.
+- Uses monotonically increasing sequence numbers.
+- Advances into subsequent innings without overwriting historical match data.
+- Prevents duplicate simulator loops and overlapping ticks within one backend process.
+- Broadcasts persisted deliveries through WebSockets.
+- Generates AI commentary asynchronously when the Gemini API is available.
+
+The `demo` match has special continuous-loop behavior. Other matches follow normal match completion rules.
+
+**Production requirement:** Run a single backend simulator instance unless distributed coordination is implemented. The public deployment must be monitored to verify continuous delivery.
+
+## AI Features
+
+### AI Commentary
+
+Gemini generates short commentary based on persisted delivery information.
+
+Commentary is processed asynchronously so that AI response latency does not block the delivery simulator.
+
+### Ask the Match
+
+Users can ask questions about the match.
+
+Responses are grounded in available persisted match information. Unsupported statistics should not be invented.
+
+### AI Moderation
+
+Fan chat messages are checked through moderation logic, including local validation and AI-assisted moderation.
+
+When moderation cannot be completed, the application is designed to fail closed rather than silently accept unmoderated messages.
+
+### AI Usage
+
+AI tools were used during development for:
+
+- Code assistance and debugging.
+- Backend and frontend implementation support.
+- Database and API integration assistance.
+- Test development and troubleshooting.
+- Gemini API integration for commentary, Q&A and moderation.
+
+The application uses Gemini at runtime for its AI-powered features. AI-generated content is handled separately from the authoritative persisted cricket data.
 
 ## Testing
 
-Run all real PostgreSQL + WebSocket integration suites from the root or `server/`:
+Backend integration and contract tests cover the following areas:
+
+| Test Suite | Coverage |
+|---|---|
+| M2 Live Feed | Sequence integrity, persistence, concurrency and scoreboard calculations |
+| M3 Realtime | WebSocket fan-out, replay, reconnect and match isolation |
+| M4 Predictions | Validation, concurrency, scoring and leaderboard |
+| M5 Chat | Persistence, moderation, rate limiting and isolation |
+| M6 AI | Commentary, grounded Ask and moderation behavior |
+| M7 Contract | REST API contract and match lifecycle |
+| M8 Completion | Innings and match completion rules |
+| M9 Security | CORS, authentication boundaries and security behavior |
+| M10 Player Scorecard | Player-aware simulator and scorecard calculations |
+
+Run backend tests from `server/`:
 
 ```bash
 npm test
 ```
 
-Individual suites (from `server/`):
-
-- `node --test tests/m2-live-feed.test.js` — Sequence integrity, concurrency, scoreboard math, extras, innings separation
-- `node --test tests/m3-realtime.test.js` — 50-client fan-out latency, replay-to-live buffering, reconnect, match isolation
-- `node --test tests/m4-predictions.test.js` — Validation, locking, concurrency, scoring, extras, leaderboard ties
-- `node --test tests/m5-chat.test.js` — Persistence, WS broadcast, rate limiting, fail-closed AI moderation, isolation
-- `node --test tests/m6-ai.test.js` — Async commentary, deduplication, failure safety, grounded Ask, hallucination rejection
-- `node --test tests/m7-contract.test.js` — Official REST contract verification and innings-2 completion (no wrap-around)
-
-Frontend build & lint (from `client/`):
+Frontend production build:
 
 ```bash
+cd client
 npm run build
+```
+
+Frontend lint:
+
+```bash
 npm run lint
 ```
 
-## Known Limitations
+Test results should be recorded from the actual final test run before submission.
 
-- **`GEMINI_API_KEY` not configured in local environment**: live non-abusive chat returns `503` (fail-closed) and AI commentary rows are not created until a valid key is provided in `server/.env`.
-- **Single-instance in-memory state**: WebSocket rooms and chat rate limits live in Node.js memory; horizontal scaling across multiple instances would require a shared store/pub-sub adapter (e.g., Redis).
-- **Remote database latency**: when using a remote Neon PostgreSQL region, individual DB commit transactions reflect network RTT (~1–2.7s), whereas commit-to-client WebSocket fan-out is measured at 5–6ms.
-- **No individual player dataset**: demo stream deliveries do not carry batter/bowler identities, so Ask the Match intentionally refuses player-level stat questions.
+## Known Limitations and Trade-offs
+
+- **Gemini availability:** AI commentary and moderation depend on external API availability and quota. Commentary may be unavailable during provider errors or rate limits.
+- **Realtime scaling:** WebSocket rooms and rate-limit state are maintained in application memory. Multiple backend instances require shared state and pub/sub coordination.
+- **Simulator coordination:** The continuous simulator is designed for a single backend process unless distributed leader coordination is added.
+- **Legacy match data:** Historical matches without player references cannot display fabricated player-level statistics.
+- **Network latency:** Remote database transactions depend on database region and network conditions.
+- **Production verification:** Deployment-specific performance, availability and public-link behavior must be verified against the live environment.
+
+## Security
+
+Security measures include:
+
+- Password hashing using bcryptjs.
+- JWT-based authentication.
+- Server-side authorization and role validation.
+- Input validation.
+- CORS origin restrictions.
+- Request rate limiting.
+- WebSocket origin validation.
+- JSON request-size limits.
+- Secure environment-variable handling.
+- Database-backed persistence.
+
+Never publish real credentials, API keys, database URLs, JWT secrets or private keys.
+
+## Project Status
+
+This project is being developed for the Indian Open AI Hackathon.
+
+The repository's feature status and public deployment status should be updated after final regression testing and live-link verification.
+
+## License
+
+Add the appropriate license before public distribution.

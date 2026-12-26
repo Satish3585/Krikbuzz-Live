@@ -274,17 +274,36 @@ export function buildMatchScorecard(match, balls) {
     });
   }
 
-  const inningsNumbers = [...new Set(balls.map((b) => b.innings))].sort((a, b) => a - b);
+  const rawInningsNumbers = [...new Set(balls.map((b) => b.innings))].sort((a, b) => a - b);
+  let effectiveBalls = balls;
+  let demoCycle = null;
+
+  if (match.id === 'demo' && rawInningsNumbers.some((n) => n > 2)) {
+    const maxInn = rawInningsNumbers.at(-1);
+    const cycleStartInn = maxInn % 2 === 1 ? maxInn : maxInn - 1;
+    demoCycle = Math.floor((cycleStartInn - 1) / 2) + 1;
+    effectiveBalls = balls
+      .filter((b) => b.innings === cycleStartInn || b.innings === cycleStartInn + 1)
+      .map((b) => ({
+        ...b,
+        innings: b.innings === cycleStartInn ? 1 : 2,
+      }));
+  }
+
+  const inningsNumbers = [...new Set(effectiveBalls.map((b) => b.innings))].sort((a, b) => a - b);
   const isLegacy =
-    inningsNumbers.some((n) => n > 2) ||
-    inningsNumbers.some(
-      (n) => balls.filter((b) => b.innings === n && b.isLegal).length > MAX_LEGAL_BALLS_PER_INNINGS
-    );
+    demoCycle === null &&
+    (inningsNumbers.some((n) => n > 2) ||
+      inningsNumbers.some(
+        (n) =>
+          effectiveBalls.filter((b) => b.innings === n && b.isLegal).length >
+          MAX_LEGAL_BALLS_PER_INNINGS
+      ));
 
   const inningsSummaries = [];
 
   for (const innNum of inningsNumbers) {
-    const innBalls = balls
+    const innBalls = effectiveBalls
       .filter((b) => b.innings === innNum)
       .sort((a, b) => a.seq - b.seq);
     const summary = summarizeInnings(innBalls);
@@ -534,7 +553,7 @@ export function buildMatchScorecard(match, balls) {
   let currentCrease = null;
   if (hasPlayerData) {
     const { battingTeam, bowlingTeam } = getInningsTeams(match, activeInningsNum);
-    const activeBalls = balls.filter((b) => b.innings === activeInningsNum);
+    const activeBalls = effectiveBalls.filter((b) => b.innings === activeInningsNum);
     const battingSquad = battingTeam ? squad.filter((s) => s.teamId === battingTeam.id) : [];
     const bowlingSquad = bowlingTeam ? squad.filter((s) => s.teamId === bowlingTeam.id) : [];
     const derived = deriveInningsCrease(activeBalls, battingSquad, bowlingSquad);
@@ -566,6 +585,7 @@ export function buildMatchScorecard(match, balls) {
       tossDecision: match.tossDecision || null,
       isLegacy,
       hasPlayerData,
+      ...(demoCycle !== null ? { demoCycle } : {}),
     },
     currentInnings: activeInningsNum,
     currentCrease,
