@@ -6,8 +6,6 @@ The project combines a React frontend, Node.js and Express backend, PostgreSQL d
 
 Project Links
 
-Resource
-
 Link
 
 Live Application --> https://krikbuzz-live-rose-ten.vercel.app/
@@ -15,7 +13,7 @@ Live Application --> https://krikbuzz-live-rose-ten.vercel.app/
 GitHub Repository --> https://github.com/Satish3585/Krikbuzz-Live
 
 
-Demo information: The application currently uses a continuous cricket ball simulator for demonstration. It does not consume an official live cricket data feed.
+## Demo information: The application currently uses a continuous cricket ball simulator for demonstration. It does not consume an official live cricket data feed.
 
 ## Features
 
@@ -447,7 +445,7 @@ This project is being developed for the Indian Open AI Hackathon.
 
 The repository's feature status and public deployment status should be updated after final regression testing and live-link verification.
 
-Developer
+## Developer
 
 Satish Raju Yadav
 
