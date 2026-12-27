@@ -2,6 +2,21 @@
 
 Krikbuzz Live is a full-stack cricket match centre that brings live ball-by-ball updates, match statistics, predictions, fan interaction and AI-powered cricket assistance together in one application.
 
+The project combines a React frontend, Node.js and Express backend, PostgreSQL database, WebSockets, and Google Gemini AI to deliver an interactive cricket experience.
+
+Project Links
+
+Resource
+
+Link
+
+Live Application --> https://krikbuzz-live-rose-ten.vercel.app/
+
+GitHub Repository --> https://github.com/Satish3585/Krikbuzz-Live
+
+
+Demo information: The application currently uses a continuous cricket ball simulator for demonstration. It does not consume an official live cricket data feed.
+
 ## Features
 
 - **Live Match Centre:** Real-time scoreboard, innings information and ball-by-ball commentary.
@@ -169,7 +184,7 @@ VITE_API_URL=http://localhost:5000
 ### 1. Clone the repository
 
 ```bash
-git clone YOUR_PUBLIC_GITHUB_REPOSITORY_URL
+git clone https://github.com/Satish3585/Krikbuzz-Live.git
 cd Krikbuzz-Live
 ```
 
@@ -431,6 +446,14 @@ Never publish real credentials, API keys, database URLs, JWT secrets or private 
 This project is being developed for the Indian Open AI Hackathon.
 
 The repository's feature status and public deployment status should be updated after final regression testing and live-link verification.
+
+Developer
+
+Satish Raju Yadav
+
+GitHub: @Satish3585
+
+Project: Krikbuzz Live
 
 ## License
 
